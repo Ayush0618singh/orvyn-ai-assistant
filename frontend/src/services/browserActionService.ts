@@ -1,3 +1,4 @@
+
 import type {
   CommandActionResult,
   ParsedCommand,
@@ -10,6 +11,11 @@ import {
 
 const MAX_QUERY_LENGTH = 500;
 const MAX_URL_LENGTH = 2048;
+
+const WHATSAPP_HOSTS = new Set([
+  "wa.me",
+  "api.whatsapp.com",
+]);
 
 function createResult(
   command: ParsedCommand,
@@ -34,21 +40,27 @@ function isValidQuery(
   );
 }
 
-function openExternalUrl(url: string): boolean {
-  if (typeof window === "undefined") {
-    return false;
-  }
+/**
+ * Do not depend on window.open() returning a Window:
+ * with noopener, browsers can return null even when a tab opens.
+ * A successful call means the navigation was requested, not verified.
+ */
+function requestExternalNavigation(url: string): boolean {
+  if (typeof window === "undefined") return false;
 
   try {
-    const openedWindow = window.open(
-      url,
-      "_blank",
-      "noopener,noreferrer",
-    );
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.target = "_blank";
+    anchor.rel = "noopener noreferrer";
+    anchor.referrerPolicy = "no-referrer";
+    anchor.style.display = "none";
 
-    // Browsers may return null when noopener is enabled.
-    // A null result does not reliably indicate whether a tab opened.
-    return openedWindow !== null;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+
+    return true;
   } catch {
     return false;
   }
@@ -86,17 +98,15 @@ function executeSearch(
     return createResult(
       command,
       "blocked",
-      validation.reason || "The search destination was blocked by security policy.",
+      validation.reason || "The search destination was blocked.",
     );
   }
 
-  const opened = openExternalUrl(validation.normalizedUrl);
-
-  if (!opened) {
+  if (!requestExternalNavigation(validation.normalizedUrl)) {
     return createResult(
       command,
       "failed",
-      "The browser may have blocked the new tab. Allow pop-ups or use the in-app search workspace.",
+      "The browser could not request a new tab. Check browser pop-up settings.",
     );
   }
 
@@ -107,16 +117,60 @@ function executeSearch(
         ? "Google Images"
         : "Google";
 
-  const actionDescription =
-    provider === "youtube"
-      ? "Select a result to play it. ORVYN has not verified playback."
-      : "The search results have been requested in a new tab.";
-
   return createResult(
     command,
     "success",
-    `${providerName} search opened for "${query}". ${actionDescription}`,
+    `${providerName} search requested for "${query}". The browser may still block the new tab.`,
   );
+}
+
+function validateWhatsAppDestination(
+  rawUrl: string,
+): string | null {
+  if (!rawUrl || rawUrl.length > MAX_URL_LENGTH) {
+    return null;
+  }
+
+  const validation = validateExternalUrl(rawUrl);
+
+  if (!validation.valid) return null;
+
+  const url = validation.url;
+  const hostname = url.hostname.toLowerCase();
+
+  if (!WHATSAPP_HOSTS.has(hostname)) return null;
+
+  if (hostname === "wa.me") {
+    if (!/^\/\d{8,15}\/?$/.test(url.pathname)) return null;
+
+    // Keep only a prefilled text message, if present.
+    for (const key of url.searchParams.keys()) {
+      if (key !== "text") return null;
+    }
+
+    const text = url.searchParams.get("text");
+    if (text && text.length > 2000) return null;
+
+    return url.toString();
+  }
+
+  if (hostname === "api.whatsapp.com") {
+    if (url.pathname !== "/send") return null;
+
+    const phone = url.searchParams.get("phone") ?? "";
+    if (!/^\d{8,15}$/.test(phone)) return null;
+
+    for (const key of url.searchParams.keys()) {
+      if (key !== "phone" && key !== "text") return null;
+    }
+
+    const text = url.searchParams.get("text");
+    if (text && text.length > 2000) return null;
+
+    return url.toString();
+  }
+
+  return null;
 }
 
 export async function executeBrowserAction(
@@ -183,22 +237,66 @@ export async function executeBrowserAction(
           return createResult(
             command,
             "blocked",
-            "This external navigation requires explicit user confirmation.",
+            "External navigation requires explicit user confirmation.",
           );
         }
 
-        if (!openExternalUrl(validation.normalizedUrl)) {
+        if (!requestExternalNavigation(validation.normalizedUrl)) {
           return createResult(
             command,
             "failed",
-            "The browser may have blocked the new tab. Allow pop-ups and try again.",
+            "The browser could not request a new tab. Check pop-up settings.",
           );
         }
 
         return createResult(
           command,
           "success",
-          `Opened the external destination: ${validation.url.hostname}.`,
+          `Navigation requested for ${validation.url.hostname}. The browser may still block the new tab.`,
+        );
+      }
+
+      case "whatsapp_chat": {
+        const rawUrl = command.url?.trim();
+
+        if (!rawUrl) {
+          return createResult(
+            command,
+            "failed",
+            "A WhatsApp chat destination is required.",
+          );
+        }
+
+        if (!command.requiresConfirmation) {
+          return createResult(
+            command,
+            "blocked",
+            "Opening a WhatsApp chat requires explicit confirmation.",
+          );
+        }
+
+        const destination = validateWhatsAppDestination(rawUrl);
+
+        if (!destination) {
+          return createResult(
+            command,
+            "blocked",
+            "This WhatsApp destination is invalid or not allowed. Use a valid wa.me phone-number link.",
+          );
+        }
+
+        if (!requestExternalNavigation(destination)) {
+          return createResult(
+            command,
+            "failed",
+            "The browser could not request WhatsApp to open. Check pop-up settings.",
+          );
+        }
+
+        return createResult(
+          command,
+          "success",
+          "WhatsApp chat navigation requested. Verify the recipient and review the message in WhatsApp before sending.",
         );
       }
 

@@ -2,24 +2,21 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useRef, useState } from "react";
+import {
+  useCallback,
+  useState,
+} from "react";
 
 import ChatInterface from "@/components/chat/ChatInterface";
+import CommandActionWorkspace from "@/components/command-center/CommandActionWorkspace";
 import { useAuth } from "@/contexts/AuthContext";
 import { useSpeechRecognition } from "@/hooks/useSpeechRecognition";
 import { useSpeechSynthesis } from "@/hooks/useSpeechSynthesis";
-import CommandActionWorkspace from "@/components/command-center/CommandActionWorkspace";
-
 import styles from "./OrvynHomeDashboard.module.css";
+import ExternalAppLauncher from "@/components/command-center/ExternalAppLauncher";
 
 type ViewMode = "command" | "chat";
 type VoiceLanguage = "en-IN" | "hi-IN";
-
-type ActionResult = {
-  title: string;
-  message: string;
-  status: "ready" | "success" | "warning";
-};
 
 type QuickCommand = {
   icon: string;
@@ -39,18 +36,137 @@ const quickCommands: QuickCommand[] = [
   },
   {
     icon: "⌕",
-    title: "Web search",
+    title: "Web Search",
     command: "Google par Python tutorials search karo",
     description: "Search the web",
     action: "prepare",
   },
   {
     icon: "✦",
-    title: "AI chat",
-    description: "Open your conversational workspace",
+    title: "AI Chat",
+    description: "Open conversational workspace",
     action: "chat",
   },
 ];
+
+const modules = [
+  {
+    icon: "◎",
+    title: "Personal Memory",
+    description: "Review saved memories",
+    href: "/memories",
+  },
+  {
+    icon: "⌘",
+    title: "Agent Workspace",
+    description: "Plan and inspect agent tasks",
+    href: "/agent-workspace",
+  },
+  {
+    icon: "↗",
+    title: "Agent Executions",
+    description: "Review execution history",
+    href: "/agent-executions",
+  },
+  {
+    icon: "⚙",
+    title: "Tools & Approvals",
+    description: "Review controlled actions",
+    href: "/tool-approvals",
+  },
+];
+
+function PanelHeading({
+  eyebrow,
+  title,
+  code,
+}: {
+  eyebrow: string;
+  title: string;
+  code?: string;
+}) {
+  return (
+    <div className={styles.panelHeading}>
+      <div>
+        <span className={styles.panelKicker}>{eyebrow}</span>
+        <h2>{title}</h2>
+      </div>
+      {code ? <span className={styles.panelCode}>{code}</span> : null}
+    </div>
+  );
+}
+
+function CoreVisual({
+  listening,
+  speaking,
+}: {
+  listening: boolean;
+  speaking: boolean;
+}) {
+  const state = listening
+    ? "LISTENING"
+    : speaking
+      ? "SPEAKING"
+      : "READY WHEN YOU ARE";
+
+  return (
+    <div className={styles.corePanel}>
+      <div className={styles.coreTopline}>
+        <span>ORVYN INTELLIGENCE CORE</span>
+        <span className={styles.liveIndicator}>
+          <span className={styles.liveDot} />
+          INTERFACE READY
+        </span>
+      </div>
+
+      <div className={styles.coreScene} aria-label="ORVYN animated AI core">
+        <div className={styles.coreGrid} />
+        <div className={styles.coreHalo} />
+        <div className={styles.coreOrbitOuter}>
+          <span className={styles.orbitPoint} />
+        </div>
+        <div className={styles.coreOrbitMiddle} />
+        <div className={styles.coreOrbitInner} />
+
+        <div
+          className={`${styles.coreOrb} ${
+            listening
+              ? styles.coreListening
+              : speaking
+                ? styles.coreSpeaking
+                : ""
+          }`}
+        >
+          <div className={styles.coreOrbInner}>
+            <span className={styles.coreEye} />
+            <span className={styles.coreEye} />
+          </div>
+          <span className={styles.coreOrbName}>ORVYN</span>
+          <span className={styles.coreOrbTag}>PERSONAL AI</span>
+        </div>
+
+        <span className={`${styles.orbitLabel} ${styles.orbitLabelTop}`}>
+          UNDERSTAND
+        </span>
+        <span className={`${styles.orbitLabel} ${styles.orbitLabelRight}`}>
+          EXECUTE
+        </span>
+        <span className={`${styles.orbitLabel} ${styles.orbitLabelLeft}`}>
+          REASON
+        </span>
+      </div>
+
+      <div className={styles.coreState}>
+        <span className={styles.liveDot} />
+        {state}
+      </div>
+
+      <p className={styles.coreDescription}>
+        THINK CLEARLY. PLAN CAREFULLY. ACT SECURELY.
+      </p>
+    </div>
+  );
+}
 
 export default function OrvynHomeDashboard() {
   const { user, logout } = useAuth();
@@ -59,34 +175,18 @@ export default function OrvynHomeDashboard() {
   const [language, setLanguage] = useState<VoiceLanguage>("hi-IN");
   const [command, setCommand] = useState("");
   const [lastTranscript, setLastTranscript] = useState("");
-
-  const [actionResult, setActionResult] = useState<ActionResult>({
-    title: "ORVYN is ready",
-    message:
-      "Enter a command or use voice input. Review any action before confirming it.",
-    status: "ready",
-  });
-
-  const commandSectionRef = useRef<HTMLDivElement>(null);
+  const [notice, setNotice] = useState(
+    "Enter a command or speak to ORVYN. Review proposed actions before confirming.",
+  );
 
   const handleTranscript = useCallback((transcript: string) => {
     setCommand(transcript);
     setLastTranscript(transcript);
-
-    setActionResult({
-      title: "Voice command received",
-      message:
-        "Review the recognised command in the Command Workspace before executing it.",
-      status: "ready",
-    });
+    setNotice("Voice input received. Review your command before proceeding.");
   }, []);
 
   const handleVoiceError = useCallback((message: string) => {
-    setActionResult({
-      title: "Voice input unavailable",
-      message,
-      status: "warning",
-    });
+    setNotice(`Voice input unavailable: ${message}`);
   }, []);
 
   const {
@@ -110,12 +210,7 @@ export default function OrvynHomeDashboard() {
   const speakText = useCallback(
     (text: string) => {
       if (!speechSynthesisSupported) {
-        setActionResult({
-          title: "Voice output unavailable",
-          message:
-            "This browser does not support speech synthesis. Text commands remain available.",
-          status: "warning",
-        });
+        setNotice("Voice output is not supported by this browser.");
         return;
       }
 
@@ -139,21 +234,12 @@ export default function OrvynHomeDashboard() {
 
     setView("command");
     setCommand(item.command);
+    setNotice(`${item.title} command prepared. Review it before confirming.`);
 
-    setActionResult({
-      title: `${item.title} command prepared`,
-      message:
-        "The command is ready in the workspace. Review the proposed action and confirm if requested.",
-      status: "ready",
-    });
-
-    // Focus the command input without moving the whole page.
     window.requestAnimationFrame(() => {
-      const input = document.getElementById(
-        "orvyn-command-workspace-input",
-      );
-
-      input?.focus({ preventScroll: true });
+      document
+        .getElementById("orvyn-command-workspace-input")
+        ?.focus({ preventScroll: true });
     });
   }, []);
 
@@ -161,30 +247,26 @@ export default function OrvynHomeDashboard() {
     try {
       await logout();
     } catch {
-      setActionResult({
-        title: "Sign out failed",
-        message: "Could not sign out. Please try again.",
-        status: "warning",
-      });
+      setNotice("Sign out failed. Please try again.");
     }
   }, [logout]);
 
   if (view === "chat") {
     return (
-      <div className={styles.chatMode}>
+      <main className={styles.chatMode}>
         <header className={styles.chatTopbar}>
           <Link href="/" className={styles.brand}>
-            <span className={styles.brandMark}>O</span>
-            <span className={styles.brandText}>
+            <span className={styles.brandMark}>◈</span>
+            <span>
               <strong>ORVYN</strong>
               <small>CHAT WORKSPACE</small>
             </span>
           </Link>
 
           <button
+            type="button"
             className={styles.secondaryButton}
             onClick={() => setView("command")}
-            type="button"
           >
             ← Command Center
           </button>
@@ -193,340 +275,404 @@ export default function OrvynHomeDashboard() {
         <div className={styles.chatBody}>
           <ChatInterface />
         </div>
-      </div>
+      </main>
     );
   }
 
-  const userInitial = (user?.email?.[0] ?? "U").toUpperCase();
+  const initial = (user?.email?.[0] ?? "U").toUpperCase();
 
   return (
     <main className={styles.shell}>
       <div className={styles.ambientGlow} aria-hidden="true" />
 
       <aside className={styles.sidebar}>
-        <Link href="/" className={styles.brand} aria-label="ORVYN home">
-          <span className={styles.brandMark}>O</span>
-
-          <span className={styles.brandText}>
+        <Link href="/" className={styles.brand}>
+          <span className={styles.brandMark}>◈</span>
+          <span>
             <strong>ORVYN</strong>
-            <small>PERSONAL AI SYSTEM</small>
+            <small>YOUR AI OPERATING SYSTEM</small>
           </span>
         </Link>
 
-        <div className={styles.sidebarLabel}>WORKSPACE</div>
+        <div className={styles.sidebarLabel}>COMMAND SYSTEM</div>
 
         <nav className={styles.navigation} aria-label="Main navigation">
-          <button
-            type="button"
+          <Link
+            href="/command-center"
             className={`${styles.navItem} ${styles.navItemActive}`}
-            onClick={() => setView("command")}
+            aria-current="page"
           >
-            <span>◈</span>
-            Command Center
-          </button>
+            <span>◈</span> Command Center
+          </Link>
 
           <button
             type="button"
             className={styles.navItem}
             onClick={() => setView("chat")}
           >
-            <span>◉</span>
-            Chat Workspace
+            <span>◉</span> Chat Workspace
           </button>
 
-          <Link href="/memories" className={styles.navItem}>
-            <span>◎</span>
-            Memory
-          </Link>
+          {modules.map((module) => (
+            <Link
+              key={module.href}
+              href={module.href}
+              className={styles.navItem}
+            >
+              <span>{module.icon}</span>
+              {module.title}
+            </Link>
+          ))}
 
-          <Link href="/agent-workspace" className={styles.navItem}>
-            <span>⌘</span>
-            Agent Workspace
-          </Link>
-
-          <Link href="/agent-executions" className={styles.navItem}>
-            <span>↗</span>
-            Agent Executions
-          </Link>
-
-          <Link href="/tool-approvals" className={styles.navItem}>
-            <span>⚙</span>
-            Tools &amp; Approvals
+          <Link href="/documents" className={styles.navItem}>
+            <span>▤</span>
+            Knowledge Workspace
           </Link>
         </nav>
 
-        <div className={styles.sidebarBottom}>
-          <div className={styles.sidebarStatus}>
-            <span className={styles.liveDot} />
+        <div className={styles.sidebarSpacer} />
 
-            <div>
-              <strong>Interface active</strong>
-              <small>Browser workspace ready</small>
-            </div>
-          </div>
+        <div className={styles.securityCard}>
+          <span className={styles.securityIcon}>⬡</span>
+          <strong>SECURITY FIRST</strong>
+          <p>Review external actions before approving execution.</p>
+        </div>
 
-          <div className={styles.sidebarNote}>
-            <span className={styles.shieldIcon}>⬡</span>
-
-            <div>
-              <strong>SECURITY FIRST</strong>
-              <p>
-                Review external actions before approving execution.
-              </p>
-            </div>
-          </div>
-
-          <div className={styles.profile}>
-            <div className={styles.avatar}>{userInitial}</div>
-
-            <div className={styles.profileText}>
-              <strong>{user?.email ?? "ORVYN User"}</strong>
-              <small>Authenticated session</small>
-            </div>
-
-            <button
-              type="button"
-              className={styles.logoutButton}
-              onClick={() => void handleLogout()}
-              aria-label="Sign out"
-              title="Sign out"
-            >
-              ↪
-            </button>
-          </div>
+        <div className={styles.profile}>
+          <span className={styles.avatar}>{initial}</span>
+          <span className={styles.profileText}>
+            <strong>{user?.email ?? "ORVYN User"}</strong>
+            <small>Authenticated session</small>
+          </span>
+          <button
+            type="button"
+            className={styles.logoutButton}
+            onClick={() => void handleLogout()}
+            aria-label="Sign out"
+            title="Sign out"
+          >
+            ↪
+          </button>
         </div>
       </aside>
 
       <section className={styles.mainArea}>
         <header className={styles.topbar}>
           <div>
-            <div className={styles.eyebrow}>
-              PERSONAL MULTILINGUAL AI
-            </div>
-            <h1>Command Center</h1>
+            <p className={styles.eyebrow}>PERSONAL MULTILINGUAL AI</p>
+            <h1>
+              Command <span>Center</span>
+            </h1>
+            <p className={styles.subtitle}>
+              Your intelligence. Your tools. Your control.
+            </p>
           </div>
 
           <div className={styles.topbarRight}>
-            <span className={styles.sessionPill}>
+            <div className={styles.connectionPill}>
               <span className={styles.liveDot} />
-              SESSION ACTIVE
-            </span>
+              UI READY
+            </div>
 
-            <span
-              className={styles.userPill}
-              aria-label="Signed-in user"
-            >
-              {userInitial}
-            </span>
+            <label className={styles.languageCompact}>
+              <span>VOICE</span>
+              <select
+                value={language}
+                onChange={(event) =>
+                  setLanguage(event.target.value as VoiceLanguage)
+                }
+                aria-label="Voice language"
+              >
+                <option value="hi-IN">Hindi</option>
+                <option value="en-IN">English</option>
+              </select>
+            </label>
+
+            <span className={styles.avatar}>{initial}</span>
           </div>
         </header>
 
         <div className={styles.dashboard}>
-          <section className={styles.heroRow}>
+          <section className={styles.welcomeRow}>
             <div>
               <p className={styles.eyebrow}>YOUR PERSONAL AGENT</p>
               <h2>Think clearly. Act securely.</h2>
-              <p className={styles.heroDescription}>
-                Talk naturally, prepare tasks, and manage your AI
-                workspace from one screen.
+              <p className={styles.subtitle}>
+                Talk naturally, prepare tasks and manage your AI workspace.
               </p>
             </div>
 
-            <div className={styles.systemBadge}>
+            <div className={styles.sessionPill}>
               <span className={styles.liveDot} />
-              <span>
-                <strong>CORE UI</strong>
-                <small>Ready</small>
-              </span>
+              SESSION ACTIVE
             </div>
           </section>
 
-          <section
-            className={styles.commandGrid}
-            aria-label="Voice and command workspace"
-          >
-            <article
-              className={`${styles.panel} ${styles.voicePanel}`}
-            >
-              <div className={styles.panelHeading}>
-                <div>
-                  <span className={styles.panelKicker}>
-                    VOICE INTERFACE
+          <section className={styles.primaryGrid}>
+            <div className={styles.column}>
+              <article className={`${styles.panel} ${styles.statusPanel}`}>
+                <PanelHeading
+                  eyebrow="SYSTEM STATUS"
+                  title="System overview"
+                  code="SYS-01"
+                />
+
+                <div className={styles.statusItem}>
+                  <span className={styles.statusGlyph}>◉</span>
+                  <span>
+                    <strong>Frontend</strong>
+                    <small>Dashboard loaded</small>
                   </span>
-                  <h3>Talk to ORVYN</h3>
+                  <span className={styles.statusPill}>READY</span>
                 </div>
 
-                <span className={styles.panelCode}>01 / VOICE</span>
-              </div>
-
-              <div className={styles.voiceStage}>
-                <div
-                  className={`${styles.voiceOrb} ${
-                    isListening ? styles.voiceOrbListening : ""
-                  } ${
-                    isSpeaking ? styles.voiceOrbSpeaking : ""
-                  }`}
-                  role="img"
-                  aria-label={
-                    isListening
-                      ? "ORVYN is listening"
-                      : isSpeaking
-                        ? "ORVYN is speaking"
-                        : "ORVYN voice interface ready"
-                  }
-                >
-                  <div className={styles.orbRing} />
-                  <div className={styles.orbRingInner} />
-
-                  <div className={styles.orbCore}>
-                    <span className={styles.orbEye} />
-                    <span className={styles.orbEye} />
-                  </div>
-
-                  <span className={styles.orbLabel}>ORVYN</span>
+                <div className={styles.statusItem}>
+                  <span className={styles.statusGlyph}>⌁</span>
+                  <span>
+                    <strong>Voice input</strong>
+                    <small>
+                      {speechRecognitionSupported
+                        ? "Browser supported"
+                        : "Not supported by browser"}
+                    </small>
+                  </span>
+                  <span
+                    className={`${styles.statusPill} ${
+                      speechRecognitionSupported ? "" : styles.statusWarning
+                    }`}
+                  >
+                    {speechRecognitionSupported ? "READY" : "LIMITED"}
+                  </span>
                 </div>
 
-                <div className={styles.voiceState}>
-                  {isListening
-                    ? "LISTENING"
-                    : isSpeaking
-                      ? "SPEAKING"
-                      : "READY WHEN YOU ARE"}
+                <div className={styles.statusItem}>
+                  <span className={styles.statusGlyph}>♫</span>
+                  <span>
+                    <strong>Voice output</strong>
+                    <small>
+                      {speechSynthesisSupported
+                        ? "Browser supported"
+                        : "Not supported by browser"}
+                    </small>
+                  </span>
+                  <span className={styles.statusPill}>
+                    {speechSynthesisSupported ? "READY" : "LIMITED"}
+                  </span>
                 </div>
 
-                <p className={styles.voiceHint}>
-                  Speak in Hindi, Hinglish, or English. Recognised words
-                  appear in the command workspace.
+                <p className={styles.panelNote}>
+                  Backend health is shown separately from browser capabilities.
                 </p>
+              </article>
 
-                <div className={styles.voiceControls}>
+              <article className={styles.panel}>
+                <PanelHeading
+                  eyebrow="PERSONAL KNOWLEDGE"
+                  title="Memory"
+                  code="MEM-01"
+                />
+
+                <div className={styles.featureVisual}>
+                  <div className={styles.memoryGlyph}>◎</div>
+                  <div>
+                    <strong>Your personal context</strong>
+                    <p>Manage saved information and preferences.</p>
+                  </div>
+                </div>
+
+                <Link href="/memories" className={styles.panelLink}>
+                  Open Memory Center <span>↗</span>
+                </Link>
+              </article>
+
+              <article className={styles.panel}>
+                <PanelHeading
+                  eyebrow="CONNECTED WORKSPACE"
+                  title="Tools"
+                />
+
+                <div className={styles.toolChips}>
+                  <span>Web</span>
+                  <span>Agent plans</span>
+                  <span>Approvals</span>
+                  <span>Executions</span>
+                </div>
+
+                <Link href="/tool-approvals" className={styles.panelLink}>
+                  Review tool approvals <span>↗</span>
+                </Link>
+              </article>
+            </div>
+
+            <div className={styles.column}>
+              <CoreVisual listening={isListening} speaking={isSpeaking} />
+
+              <article className={styles.panel}>
+                <PanelHeading
+                  eyebrow="VOICE INTERFACE"
+                  title="Talk to ORVYN"
+                  code="VOICE-01"
+                />
+
+                <div
+                  className={`${styles.voiceVisualizer} ${
+                    isListening ? styles.voiceVisualizerActive : ""
+                  }`}
+                  aria-hidden="true"
+                >
+                  {Array.from({ length: 29 }, (_, index) => (
+                    <span
+                      key={index}
+                      style={{
+                        height: `${12 + ((index * 17 + 13) % 37)}px`,
+                        animationDelay: `${(index % 8) * -0.13}s`,
+                      }}
+                    />
+                  ))}
+                </div>
+
+                <div className={styles.voiceButtons}>
                   <button
                     type="button"
                     className={styles.primaryButton}
-                    onClick={
-                      isListening ? stopListening : startListening
-                    }
+                    onClick={isListening ? stopListening : startListening}
                     disabled={!speechRecognitionSupported}
                   >
-                    {isListening
-                      ? "■ Stop listening"
-                      : "🎙 Start speaking"}
+                    {isListening ? "■ Stop listening" : "🎙 Start speaking"}
                   </button>
 
                   <button
                     type="button"
                     className={styles.secondaryButton}
-                    onClick={() => {
-                      if (isSpeaking) {
-                        stopSpeaking();
-                      } else {
-                        speakText(
-                          language === "hi-IN"
-                            ? "Namaste! Main ORVYN hoon. Aap apni command bol sakte hain."
-                            : "Hello! I am ORVYN. You can speak your command now.",
-                        );
-                      }
-                    }}
+                    onClick={() =>
+                      isSpeaking
+                        ? stopSpeaking()
+                        : speakText(
+                            language === "hi-IN"
+                              ? "Namaste! Main ORVYN hoon."
+                              : "Hello! I am ORVYN.",
+                          )
+                    }
                     disabled={!speechSynthesisSupported}
                   >
                     {isSpeaking ? "Stop voice" : "Test voice"}
                   </button>
                 </div>
 
-                <label
-                  className={styles.languageLabel}
-                  htmlFor="voice-language"
-                >
-                  Voice language
-                </label>
+                <p className={styles.panelNote}>
+                  Review recognised text before preparing an action.
+                </p>
+              </article>
+            </div>
 
-                <select
-                  id="voice-language"
-                  className={styles.languageSelect}
-                  value={language}
-                  onChange={(event) =>
-                    setLanguage(event.target.value as VoiceLanguage)
-                  }
-                >
-                  <option value="hi-IN">Hindi / Hinglish</option>
-                  <option value="en-IN">English (India)</option>
-                </select>
+            <div className={styles.column}>
+              <article className={styles.panel}>
+                <PanelHeading
+                  eyebrow="AGENT OPERATIONS"
+                  title="Agent workspace"
+                  code="AGT-01"
+                />
 
-                {!speechRecognitionSupported && (
-                  <p className={styles.inlineWarning} role="status">
-                    Speech recognition is not supported in this browser.
-                    You can still type commands.
-                  </p>
-                )}
-              </div>
-            </article>
-
-            <article
-              className={`${styles.panel} ${styles.commandPanel}`}
-              ref={commandSectionRef}
-            >
-              <div className={styles.panelHeading}>
-                <div>
-                  <span className={styles.panelKicker}>
-                    COMMAND &amp; ACTION
-                  </span>
-                  <h3>What should I do?</h3>
+                <div className={styles.featureVisual}>
+                  <div className={styles.agentGlyph}>⌘</div>
+                  <div>
+                    <strong>Plan · Review · Execute</strong>
+                    <p>Open task plans and inspect recorded executions.</p>
+                  </div>
                 </div>
 
-                <span className={styles.panelCode}>02 / ACTION</span>
-              </div>
+                <Link href="/agent-workspace" className={styles.panelLink}>
+                  Open Agent Workspace <span>↗</span>
+                </Link>
 
-              <div className={styles.commandWorkspace}>
-                <CommandActionWorkspace
-                  command={command}
-                  onCommandChange={setCommand}
-                  onOpenChat={() => setView("chat")}
-                  onSpeak={speakText}
+                <Link href="/agent-executions" className={styles.panelLink}>
+                  View execution history <span>↗</span>
+                </Link>
+              </article>
+
+              <article className={styles.panel}>
+                <PanelHeading
+                  eyebrow="RAG KNOWLEDGE"
+                  title="Document library"
+                  code="RAG-01"
                 />
-              </div>
 
-              {lastTranscript && (
+                <div className={styles.featureVisual}>
+                  <div className={styles.ragGlyph}>▤</div>
+                  <div>
+                    <strong>Grounded AI answers</strong>
+                    <p>Browse indexed documents and search their contents.</p>
+                  </div>
+                </div>
+
+                <Link href="/documents" className={styles.panelLink}>
+                  Open Knowledge Workspace <span>↗</span>
+                </Link>
+
+                <p className={styles.panelNote}>
+                  Your document library is separate from your personal memories.
+                </p>
+              </article>
+
+              <article className={styles.panel}>
+                <PanelHeading
+                  eyebrow="CONTROLLED AUTOMATION"
+                  title="Approvals"
+                  code="SEC-01"
+                />
+
+                <p className={styles.panelDescription}>
+                  Review protected actions before execution. A preview alone
+                  does not authorize an action.
+                </p>
+
+                <Link href="/tool-approvals" className={styles.panelLink}>
+                  Review pending approvals <span>↗</span>
+                </Link>
+              </article>
+            </div>
+          </section>
+
+          <section className={styles.workspaceSection}>
+            <article className={`${styles.panel} ${styles.commandPanel}`}>
+              <PanelHeading
+                eyebrow="ORVYN COMMAND ENGINE"
+                title="Command & Action Workspace"
+                code="CMD-01"
+              />
+
+              <p className={styles.panelDescription}>
+                Describe your request naturally. ORVYN prepares a command
+                preview before supported actions run.
+              </p>
+
+              <CommandActionWorkspace
+                command={command}
+                onCommandChange={setCommand}
+                onOpenChat={() => setView("chat")}
+                onSpeak={speakText}
+              />
+
+              {lastTranscript ? (
                 <div className={styles.transcript}>
                   <span>LAST VOICE INPUT</span>
                   <p>{lastTranscript}</p>
                 </div>
-              )}
+              ) : null}
 
-              <div
-                className={`${styles.actionResult} ${
-                  actionResult.status === "warning"
-                    ? styles.resultWarning
-                    : actionResult.status === "success"
-                      ? styles.resultSuccess
-                      : ""
-                }`}
-                role="status"
-                aria-live="polite"
-              >
-                <span className={styles.resultDot} />
-
-                <div>
-                  <strong>{actionResult.title}</strong>
-                  <p>{actionResult.message}</p>
-                </div>
-              </div>
+              <p className={styles.notice} role="status" aria-live="polite">
+                <span className={styles.liveDot} />
+                {notice}
+              </p>
             </article>
           </section>
 
           <section className={styles.bottomGrid}>
-            <article
-              className={`${styles.panel} ${styles.quickPanel}`}
-            >
-              <div className={styles.sectionTitle}>
-                <div>
-                  <span className={styles.panelKicker}>FAST ACCESS</span>
-                  <h3>Quick commands</h3>
-                </div>
-
-                <span className={styles.panelCode}>
-                  03 / SHORTCUTS
-                </span>
-              </div>
+            <article className={styles.panel}>
+              <PanelHeading
+                eyebrow="FAST ACCESS"
+                title="Quick commands"
+              />
 
               <div className={styles.quickGrid}>
                 {quickCommands.map((item) => (
@@ -535,108 +681,57 @@ export default function OrvynHomeDashboard() {
                     key={item.title}
                     className={styles.quickCard}
                     onClick={() => handleQuickCommand(item)}
-                    aria-label={item.title}
                   >
-                    <span className={styles.quickIcon}>
-                      {item.icon}
-                    </span>
-
+                    <span className={styles.quickIcon}>{item.icon}</span>
                     <span className={styles.quickCopy}>
                       <strong>{item.title}</strong>
                       <small>{item.description}</small>
                     </span>
-
                     <span className={styles.quickArrow}>↗</span>
                   </button>
                 ))}
               </div>
             </article>
 
-            <article
-              className={`${styles.panel} ${styles.modulesPanel}`}
-            >
-              <div className={styles.sectionTitle}>
-                <div>
-                  <span className={styles.panelKicker}>
-                    SYSTEM MODULES
-                  </span>
-                  <h3>Your workspace</h3>
-                </div>
-
-                <span className={styles.panelCode}>04 / MODULES</span>
-              </div>
+            <article className={styles.panel}>
+              <PanelHeading
+                eyebrow="SYSTEM MODULES"
+                title="Your workspace"
+              />
 
               <div className={styles.moduleGrid}>
-                <button
-                  type="button"
-                  className={styles.moduleCard}
-                  onClick={() => setView("chat")}
-                >
-                  <span className={styles.moduleIcon}>◉</span>
-                  <span>
-                    <strong>AI Chat</strong>
-                    <small>Chat workspace</small>
-                  </span>
-                </button>
+                {modules.map((module) => (
+                  <Link
+                    key={module.href}
+                    href={module.href}
+                    className={styles.moduleCard}
+                  >
+                    <span className={styles.moduleIcon}>{module.icon}</span>
+                    <span>
+                      <strong>{module.title}</strong>
+                      <small>{module.description}</small>
+                    </span>
+                  </Link>
+                ))}
 
-                <Link href="/memories" className={styles.moduleCard}>
-                  <span className={styles.moduleIcon}>◎</span>
+                <Link href="/documents" className={styles.moduleCard}>
+                  <span className={styles.moduleIcon}>▤</span>
                   <span>
-                    <strong>Memory</strong>
-                    <small>Saved information</small>
-                  </span>
-                </Link>
-
-                <Link
-                  href="/agent-workspace"
-                  className={styles.moduleCard}
-                >
-                  <span className={styles.moduleIcon}>⌘</span>
-                  <span>
-                    <strong>Agent plans</strong>
-                    <small>Task workflows</small>
-                  </span>
-                </Link>
-
-                <Link
-                  href="/agent-executions"
-                  className={styles.moduleCard}
-                >
-                  <span className={styles.moduleIcon}>↗</span>
-                  <span>
-                    <strong>Executions</strong>
-                    <small>Execution history</small>
-                  </span>
-                </Link>
-
-                <Link
-                  href="/tool-approvals"
-                  className={styles.moduleCard}
-                >
-                  <span className={styles.moduleIcon}>⚙</span>
-                  <span>
-                    <strong>Tools &amp; approvals</strong>
-                    <small>Controlled actions</small>
-                  </span>
-                </Link>
-
-                <Link
-                  href="/command-center"
-                  className={styles.moduleCard}
-                >
-                  <span className={styles.moduleIcon}>▦</span>
-                  <span>
-                    <strong>System dashboard</strong>
-                    <small>Detailed overview</small>
+                    <strong>Knowledge Workspace</strong>
+                    <small>Browse indexed documents</small>
                   </span>
                 </Link>
               </div>
             </article>
           </section>
 
+          <section className={styles.workspaceSection}>
+            <ExternalAppLauncher />
+          </section>
+
           <footer className={styles.footer}>
             <span>ORVYN · PERSONAL MULTILINGUAL AGENTIC AI</span>
-            <span>UNDERSTAND · PLAN · REVIEW · ACT</span>
+            <span>UNDERSTAND · THINK · PLAN · ACT</span>
           </footer>
         </div>
       </section>

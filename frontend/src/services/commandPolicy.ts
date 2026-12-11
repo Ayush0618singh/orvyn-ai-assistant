@@ -1,3 +1,4 @@
+
 import type { ParsedCommand } from "@/types/commandAction";
 import { validateExternalUrl } from "@/utils/commandSecurity";
 
@@ -10,6 +11,11 @@ export interface CommandPolicyDecision {
 const MAX_COMMAND_LENGTH = 1000;
 const MAX_QUERY_LENGTH = 500;
 const MAX_URL_LENGTH = 2048;
+
+const ALLOWED_WHATSAPP_HOSTS = new Set([
+  "wa.me",
+  "api.whatsapp.com",
+]);
 
 function deny(reason: string): CommandPolicyDecision {
   return {
@@ -30,6 +36,35 @@ function allow(
 
 function isNonEmptyString(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
+}
+
+function isApprovedWhatsAppUrl(rawUrl: string): boolean {
+  try {
+    const validation = validateExternalUrl(rawUrl);
+
+    if (!validation.valid) return false;
+
+    const hostname = validation.url.hostname.toLowerCase();
+
+    if (!ALLOWED_WHATSAPP_HOSTS.has(hostname)) return false;
+
+    if (hostname === "wa.me") {
+      return /^\/\d{8,15}\/?$/.test(validation.url.pathname);
+    }
+
+    if (hostname === "api.whatsapp.com") {
+      return (
+        validation.url.pathname === "/send" &&
+        /^\d{8,15}$/.test(
+          validation.url.searchParams.get("phone") ?? "",
+        )
+      );
+    }
+
+    return false;
+  } catch {
+    return false;
+  }
 }
 
 export function evaluateCommandPolicy(
@@ -80,7 +115,6 @@ export function evaluateCommandPolicy(
         );
       }
 
-      // Search actions use the existing supported search handlers.
       return allow(command.requiresConfirmation);
     }
 
@@ -107,7 +141,25 @@ export function evaluateCommandPolicy(
         );
       }
 
-      // External navigation always requires explicit confirmation.
+      return allow(true);
+    }
+
+    case "whatsapp_chat": {
+      if (!isNonEmptyString(command.url)) {
+        return deny("A WhatsApp chat destination is required.");
+      }
+
+      if (command.url.length > MAX_URL_LENGTH) {
+        return deny("The WhatsApp destination URL is too long.");
+      }
+
+      if (!isApprovedWhatsAppUrl(command.url)) {
+        return deny(
+          "Only a valid wa.me or api.whatsapp.com chat destination is permitted.",
+        );
+      }
+
+      // Opening a chat is an external action, so confirmation is mandatory.
       return allow(true);
     }
 
@@ -128,7 +180,6 @@ export function evaluateCommandPolicy(
 
     default: {
       const exhaustiveCheck: never = command.kind;
-
       return deny(`Unknown command type: ${exhaustiveCheck}`);
     }
   }

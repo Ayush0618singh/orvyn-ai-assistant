@@ -1,9 +1,14 @@
+
 import type {
   CommandActionKind,
   ParsedCommand,
 } from "@/types/commandAction";
 
+import { validateExternalUrl } from "@/utils/commandSecurity";
+
 const MAX_COMMAND_LENGTH = 1000;
+const MAX_WHATSAPP_MESSAGE_LENGTH = 2000;
+const DEFAULT_WHATSAPP_PHONE = "916393307771";
 
 function createCommandId(): string {
   try {
@@ -14,7 +19,7 @@ function createCommandId(): string {
       return globalThis.crypto.randomUUID();
     }
   } catch {
-    // Use the fallback if the browser crypto API is unavailable.
+    // Use the fallback below.
   }
 
   return `cmd-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
@@ -47,6 +52,14 @@ function makeCommand(
   };
 }
 
+function createUnsupported(
+  originalText: string,
+  title: string,
+  description: string,
+): ParsedCommand {
+  return makeCommand(originalText, "unsupported", title, description);
+}
+
 function extractUrl(text: string): string | undefined {
   const match = text.match(
     /(?:https?:\/\/|www\.)[^\s<>"'`]+/i,
@@ -55,10 +68,7 @@ function extractUrl(text: string): string | undefined {
   return match?.[0].replace(/[),.!?;]+$/g, "");
 }
 
-function extractQuery(
-  text: string,
-  patterns: RegExp[],
-): string {
+function extractQuery(text: string, patterns: RegExp[]): string {
   let query = text;
 
   for (const pattern of patterns) {
@@ -120,12 +130,8 @@ function isChatRequest(text: string): boolean {
 
 function isImageRequest(text: string): boolean {
   return (
-    /\b(?:google images?|image search|photos on google|pictures on google)\b/i.test(
-      text,
-    ) ||
-    /(?:गूगल.*(?:फोटो|तस्वीर|चित्र)|(?:फोटो|तस्वीर|चित्र).*गूगल)/i.test(
-      text,
-    )
+    /\b(?:google images?|image search|photos on google|pictures on google)\b/i.test(text) ||
+    /(?:गूगल.*(?:फोटो|तस्वीर|चित्र)|(?:फोटो|तस्वीर|चित्र).*गूगल)/i.test(text)
   );
 }
 
@@ -135,32 +141,129 @@ function isYoutubeRequest(text: string): boolean {
 
 function isMusicRequest(text: string): boolean {
   return (
-    /\b(?:song|songs|music|track|tracks|play|listen|bajao|chalao|sunao)\b/i.test(
-      text,
-    ) ||
+    /\b(?:song|songs|music|track|tracks|play|listen|bajao|chalao|sunao)\b/i.test(text) ||
     /(?:गाना|गाने|संगीत|बजाओ|चलाओ|सुनाओ)/i.test(text)
   );
 }
 
 function isSearchRequest(text: string): boolean {
   return (
-    /\b(?:search|find|look up|google|show|give me|display|browse|dikhao|dhoondo|dhundo)\b/i.test(
-      text,
-    ) ||
+    /\b(?:search|find|look up|google|show|give me|display|browse|dikhao|dhoondo|dhundo)\b/i.test(text) ||
     /(?:खोजो|ढूंढो|दिखाओ|पता करो|निकालो|सर्च)/i.test(text)
   );
 }
 
-function createUnsupported(
-  originalText: string,
-  title: string,
-  description: string,
-): ParsedCommand {
+function isWhatsAppRequest(text: string): boolean {
+  return /\bwhats\s*app\b|\bwhatsapp\b|व्हाट्सऐप|व्हाट्सएप/i.test(text);
+}
+
+function normalizePhone(input: string): string | null {
+  const digits = input.replace(/\D/g, "");
+
+  // For India, accept a 10-digit mobile number or country-code form.
+  const international =
+    digits.length === 10
+      ? `91${digits}`
+      : digits.startsWith("00")
+        ? digits.slice(2)
+        : digits;
+
+  if (!/^\d{8,15}$/.test(international)) return null;
+
+  return international;
+}
+
+function buildWhatsAppUrl(
+  phone: string,
+  message?: string,
+): string | null {
+  const normalizedPhone = normalizePhone(phone);
+
+  if (!normalizedPhone) return null;
+
+  const url = new URL(`https://wa.me/${normalizedPhone}`);
+
+  if (message?.trim()) {
+    const cleanMessage = message.trim();
+
+    if (cleanMessage.length > MAX_WHATSAPP_MESSAGE_LENGTH) {
+      return null;
+    }
+
+    url.searchParams.set("text", cleanMessage);
+  }
+
+  // Validate the exact destination before returning it.
+  const validation = validateExternalUrl(url.toString());
+
+  if (!validation.valid || validation.url.hostname !== "wa.me") {
+    return null;
+  }
+
+  return validation.normalizedUrl;
+}
+
+function parseWhatsAppCommand(originalText: string): ParsedCommand {
+  const text = originalText;
+
+  // Look for an explicitly supplied phone number.
+  const phoneMatch = text.match(
+    /(?:\+?\d[\d\s().-]{7,}\d)/,
+  );
+
+  const phone = phoneMatch
+    ? normalizePhone(phoneMatch[0])
+    : null;
+
+  if (!phone) {
+    return createUnsupported(
+      originalText,
+      "WhatsApp needs a phone number",
+      `Include the recipient's number with country code. For your own number, use ${DEFAULT_WHATSAPP_PHONE}.`,
+    );
+  }
+
+  // Only remove clear command/recipient phrases. Keep the remaining
+  // words as the optional prefilled message.
+  let message = text
+    .replace(phoneMatch?.[0] ?? "", " ")
+    .replace(/\b(?:whatsapp|whats\s*app)\b/gi, " ")
+    .replace(/व्हाट्सऐप|व्हाट्सएप/g, " ")
+    .replace(/\b(?:please|par|pe|ko|ke|to|message|msg|bhejo|bhej do|send|open|khol|kholo|chat)\b/gi, " ")
+    .replace(/(?:पर|पे|को|भेजो|भेज दो|खोलो|खोल|मैसेज|संदेश)/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  // Avoid guessing a message from a vague command.
+  if (
+    /^(?:karo|kar do|bhejna|send it|message kar do|message bhejo)?$/i.test(
+      message,
+    )
+  ) {
+    message = "";
+  }
+
+  const url = buildWhatsAppUrl(phone, message);
+
+  if (!url) {
+    return createUnsupported(
+      originalText,
+      "Invalid WhatsApp request",
+      "Check the phone number and keep any prefilled message within 2000 characters.",
+    );
+  }
+
   return makeCommand(
     originalText,
-    "unsupported",
-    title,
-    description,
+    "whatsapp_chat",
+    message ? "Open WhatsApp with a draft message" : "Open WhatsApp chat",
+    message
+      ? `Open the WhatsApp chat for ${phone} with a prefilled draft. Review the recipient and message before sending.`
+      : `Open the WhatsApp chat for ${phone}. No message will be sent automatically.`,
+    {
+      url,
+      requiresConfirmation: true,
+    },
   );
 }
 
@@ -195,6 +298,11 @@ export function parseCommand(input: string): ParsedCommand {
     );
   }
 
+  // Handle WhatsApp before generic URL and search patterns.
+  if (isWhatsAppRequest(originalText)) {
+    return parseWhatsAppCommand(originalText);
+  }
+
   // External URLs always require confirmation.
   const url = extractUrl(originalText);
 
@@ -205,13 +313,12 @@ export function parseCommand(input: string): ParsedCommand {
       "Open external URL",
       "Review the destination carefully. The execution layer must validate the URL and request confirmation before opening it.",
       {
-        url,
+        url: /^www\./i.test(url) ? `https://${url}` : url,
         requiresConfirmation: true,
       },
     );
   }
 
-  // Check specific search types before generic web search.
   if (isImageRequest(text)) {
     const query = extractQuery(originalText, IMAGE_PREFIX);
 
@@ -246,9 +353,7 @@ export function parseCommand(input: string): ParsedCommand {
     return makeCommand(
       originalText,
       "youtube_search",
-      isMusicRequest(text)
-        ? "Find music on YouTube"
-        : "Search YouTube",
+      isMusicRequest(text) ? "Find music on YouTube" : "Search YouTube",
       isMusicRequest(text)
         ? "Search YouTube for matching music. Playback depends on video availability and browser restrictions."
         : "Search YouTube for the requested topic.",
@@ -279,6 +384,6 @@ export function parseCommand(input: string): ParsedCommand {
   return createUnsupported(
     originalText,
     "Command not recognised",
-    "Try a YouTube search, Google Images search, web search, external URL or Chat Workspace request.",
+    "Try a YouTube search, Google Images search, web search, WhatsApp chat, external URL or Chat Workspace request.",
   );
 }

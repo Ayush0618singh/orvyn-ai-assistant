@@ -5,6 +5,7 @@ export type CommandActionKind =
   | "google_images"
   | "open_url"
   | "chat_request"
+  | "whatsapp_chat"
   | "unsupported";
 
 export type CommandActionStatus =
